@@ -3,6 +3,7 @@ package su.iho.tbc2wallet.ingest
 import android.app.Notification
 import android.content.Context
 import android.os.Bundle
+import androidx.core.app.NotificationCompat
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
@@ -15,6 +16,7 @@ import su.iho.tbc2wallet.parse.ParsedTransaction
 import su.iho.tbc2wallet.parse.TbcNotificationParser
 import su.iho.tbc2wallet.parse.TxKind
 import su.iho.tbc2wallet.sync.SyncWorker
+import su.iho.tbc2wallet.webhook.Webhook
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -45,6 +47,10 @@ class TbcNotificationListener : NotificationListenerService() {
         val text = extractText(extras) ?: return
 
         val settings = Settings(this)
+        if (sbn.packageName == android.provider.Telephony.Sms.getDefaultSmsPackage(this)) {
+            if (isCodeSms(settings, title, n)) cancelNotification(sbn.key)
+            return
+        }
         val configured = settings.tbcPackage
         val isTbc = if (configured.isNotBlank()) {
             sbn.packageName == configured
@@ -66,6 +72,21 @@ class TbcNotificationListener : NotificationListenerService() {
     override fun onDestroy() {
         scope.cancel()
         super.onDestroy()
+    }
+
+    /**
+     * The SMS app's notification for a TBC SMS whose payment code goes to the webhook (Settings › Payment webhook):
+     * the SMS itself is read by [TbcSmsReceiver], so the notification only adds noise. Messaging-style
+     * notifications carry each message separately; the newest one is what was just posted.
+     */
+    private fun isCodeSms(settings: Settings, title: String, n: Notification): Boolean {
+        if (!settings.hideCodeSms) return false
+        val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n)
+        val names = listOfNotNull(title, style?.conversationTitle?.toString())
+        if (names.none { TbcSmsReceiver.isTbcSender(it, settings.smsSenders) }) return false
+        val newest = style?.messages?.lastOrNull()?.text?.toString()
+        val text = newest ?: extractText(n.extras) ?: return false
+        return Webhook.codeInText(settings, text) != null
     }
 
     private fun extractText(extras: Bundle): String? {
@@ -188,6 +209,11 @@ object Ingest {
                 if (entity.note != null && twin.note == null) {
                     dao.setNoteIfMissing(twin.dedupKey, entity.note)
                     if (twin.status == TxStatus.SENT) SyncWorker.enqueue(context)
+                    // A payment code in that description is posted once, for the transaction already kept.
+                    Webhook.codeFor(Settings(context), twin.copy(note = entity.note))?.let {
+                        dao.setWebhookIfMissing(twin.dedupKey, it)
+                        Webhook.enqueue(context)
+                    }
                 }
                 // Keep its key, hidden, so a re-post of this copy is ignored too; alsoVia keeps it out of pairing.
                 dao.insertIfNew(entity.copy(status = TxStatus.DELETED, alsoVia = twin.source))
@@ -198,9 +224,13 @@ object Ingest {
 
         if (entity.kind == TxKind.REVERSAL.name) return reverse(context, entity)
 
-        val inserted = dao.insertIfNew(entity) != -1L
+        val code = Webhook.codeFor(Settings(context), entity)
+        val inserted = dao.insertIfNew(
+            if (code == null) entity else entity.copy(webhookCode = code, webhookStatus = Webhook.PENDING)
+        ) != -1L
         Log.d("TbcIngest", "status=${entity.status} new=$inserted")
         if (inserted && entity.status == TxStatus.PENDING) SyncWorker.enqueue(context)
+        if (inserted && code != null) Webhook.enqueue(context)
         if (inserted && entity.status == TxStatus.UNPARSED && !fake) Notifier.unparsed(context)
         return inserted
     }

@@ -80,6 +80,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.TextButton
@@ -131,6 +132,7 @@ import su.iho.tbc2wallet.data.TxSource
 import su.iho.tbc2wallet.data.TxStatus
 import su.iho.tbc2wallet.data.UserRuleEntity
 import su.iho.tbc2wallet.sync.SyncWorker
+import su.iho.tbc2wallet.webhook.Webhook
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -331,6 +333,7 @@ private fun TransactionCard(tx: TransactionEntity, vm: MainViewModel, onMakeRule
                 Text(listOfNotNull(date, tx.accountLabel, sourceLabel(tx)).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
                 tx.note?.let { Text("Note: $it", style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                 Text(categoryLine(tx), style = MaterialTheme.typography.bodySmall)
+                if (tx.webhookCode != null) WebhookLine(tx)
             }
             if (tx.isFake) Text(
                 "Fake · typed in by hand, not from TBC",
@@ -343,6 +346,7 @@ private fun TransactionCard(tx: TransactionEntity, vm: MainViewModel, onMakeRule
                 // Wraps on narrow phones, where Retry, Ignore and Rule… don't all fit beside the chip.
                 FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                     if (tx.status == TxStatus.FAILED) TextButton(onClick = { vm.retry(tx) }) { Text("Retry") }
+                    if (tx.webhookStatus == Webhook.FAILED) TextButton(onClick = { vm.retryWebhook(tx) }) { Text("Resend code") }
                     // After an app update, reads it again with the newer parser.
                     if (tx.status == TxStatus.UNPARSED) TextButton(onClick = { vm.reparse(tx) }) { Text("Retry") }
                     if (tx.status in setOf(TxStatus.FAILED, TxStatus.UNPARSED, TxStatus.NEEDS_ACCOUNT, TxStatus.PENDING, TxStatus.NO_MATCH))
@@ -352,6 +356,17 @@ private fun TransactionCard(tx: TransactionEntity, vm: MainViewModel, onMakeRule
             }
         }
     }
+}
+
+/** The payment code found in the description and how posting it to your webhook went. */
+@Composable
+private fun WebhookLine(tx: TransactionEntity) {
+    val (text, color) = when (tx.webhookStatus) {
+        Webhook.SENT -> "sent to webhook" to MaterialTheme.colorScheme.primary
+        Webhook.FAILED -> "webhook refused it: ${tx.webhookError.orEmpty()}" to MaterialTheme.colorScheme.error
+        else -> (tx.webhookError ?: "sending to webhook…") to MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Text("Code ${tx.webhookCode} · $text", color = color, style = MaterialTheme.typography.bodySmall)
 }
 
 /** Copies the bank notification exactly as it arrived, e.g. to report a parsing problem. */
@@ -903,6 +918,79 @@ private fun SettingsScreen(vm: MainViewModel) {
                     color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
                 )
                 Text("New currencies appear here after the first notification in that currency.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+
+        Section("Payment webhook") {
+            key(version) {
+                var url by remember { mutableStateOf(vm.settings.webhookUrl) }
+                var regex by remember { mutableStateOf(vm.settings.webhookRegex) }
+                var sample by remember { mutableStateOf("") }
+                Text(
+                    "When incoming money has a description in which the regex finds a code, the code is POSTed to this " +
+                        "address as JSON (code, amount, currency, description, date, id). Once per payment, even when it " +
+                        "comes both as a push and as an SMS. Leave either field empty to turn it off.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedTextField(
+                    url, { url = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Webhook URL") },
+                    placeholder = { Text("https://example.com/payments/confirm") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    isError = url.isNotBlank() && Webhook.validUrl(url) == null,
+                    supportingText = { if (url.isNotBlank() && Webhook.validUrl(url) == null) Text("Must be an https:// address") },
+                )
+                var auth by remember { mutableStateOf("") }
+                val hasAuth = vm.settings.hasWebhookAuth
+                OutlinedTextField(
+                    auth, { auth = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    label = { Text(if (hasAuth) "Replace Authorization header" else "Authorization header") },
+                    placeholder = { Text("Bearer …") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    isError = !Webhook.validHeaderValue(auth),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    supportingText = {
+                        Text(if (hasAuth) "Saved (encrypted on this phone). Sent exactly as typed. Leave empty to keep it."
+                            else "Sent exactly as typed, e.g. “Bearer abc123”. Optional.")
+                    },
+                )
+                if (hasAuth) TextButton(onClick = { vm.setWebhook(url, regex, auth = "") }, contentPadding = PaddingValues(0.dp)) {
+                    Text("Remove Authorization header")
+                }
+                val compiled = Webhook.compile(regex)
+                OutlinedTextField(
+                    regex, { regex = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Code regex") },
+                    placeholder = { Text("^([A-Z0-9]{6})$") },
+                    isError = regex.isNotBlank() && compiled == null,
+                    supportingText = {
+                        Text(if (regex.isNotBlank() && compiled == null) "Not a valid regular expression"
+                            else "Sends the first (…) group if there is one, else the whole match. Case-sensitive; start with (?i) to ignore case.")
+                    },
+                )
+                OutlinedTextField(
+                    sample, { sample = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Try a description") },
+                    supportingText = {
+                        Text(when {
+                            sample.isBlank() -> "Type a description to see what would be sent."
+                            compiled == null -> "Enter a regex first."
+                            else -> Webhook.extract(compiled, sample)?.let { "Would send code: $it" } ?: "No code found, nothing would be sent."
+                        })
+                    },
+                )
+                OutlinedButton(onClick = { if (vm.setWebhook(url, regex, auth.ifBlank { null })) auth = "" }) { Text("Save webhook") }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Hide SMS notifications with a code")
+                        Text(
+                            "Removes the SMS app's notification for a TBC SMS whose code goes to the webhook. " +
+                                "The SMS stays in the SMS app; other TBC SMS still notify.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Switch(checked = vm.settings.hideCodeSms, onCheckedChange = vm::setHideCodeSms)
+                }
             }
         }
 

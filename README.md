@@ -21,6 +21,11 @@ Wallet by BudgetBakers through its REST API.
   last 12 months in Wallet → none (Wallet files it as Unknown).
 - `sync/SyncWorker` – sends queued records (up to 20 per request), retries offline,
   and runs every 6 hours as a safety net.
+- `webhook/Webhook` – optional payment webhook (Settings › Payment webhook): when incoming
+  money's description matches your regex, the code (first group, else the whole match) is
+  POSTed as JSON `{code, amount, currency, description, date, account, source, id, fake}`,
+  with your Authorization header value (stored encrypted) if set.
+  Once per payment, even if it comes as push and SMS; 5xx/network errors are retried.
 - The token is encrypted with an Android Keystore key; nothing is backed up to the cloud.
 
 ## Tests

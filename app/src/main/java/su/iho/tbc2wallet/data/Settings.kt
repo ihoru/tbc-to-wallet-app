@@ -43,6 +43,30 @@ class Settings(context: Context) {
             .split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }
         set(value) = prefs.edit().putString("sms_senders", value.map { it.trim() }.filter { it.isNotEmpty() }.joinToString(", ")).apply()
 
+    /** Where payment codes are POSTed; blank = off. Stays on this phone, like the token. */
+    var webhookUrl: String
+        get() = prefs.getString("webhook_url", "") ?: ""
+        set(value) = prefs.edit().putString("webhook_url", value.trim()).apply()
+
+    /** Finds the payment code in an incoming transfer's description: its first group, or the whole match. */
+    var webhookRegex: String
+        get() = prefs.getString("webhook_regex", "") ?: ""
+        set(value) = prefs.edit().putString("webhook_regex", value.trim()).apply()
+
+    /** Sent as the webhook's Authorization header, exactly as typed (e.g. "Bearer abc"); encrypted like the token. */
+    var webhookAuth: String?
+        get() = prefs.getString(KEY_WEBHOOK_AUTH, null)?.let { runCatching { decrypt(it) }.getOrNull() }
+        set(value) = prefs.edit().apply {
+            if (value.isNullOrBlank()) remove(KEY_WEBHOOK_AUTH) else putString(KEY_WEBHOOK_AUTH, encrypt(value.trim()))
+        }.apply()
+
+    /** Hide the SMS app's notification for a TBC SMS whose payment code goes to the webhook. */
+    var hideCodeSms: Boolean
+        get() = prefs.getBoolean("hide_code_sms", true)
+        set(value) = prefs.edit().putBoolean("hide_code_sms", value).apply()
+
+    val hasWebhookAuth get() = prefs.contains(KEY_WEBHOOK_AUTH)
+
     fun accountFor(currency: String): String? = mapping.getString("account_$currency", null)
     fun setAccountFor(currency: String, accountId: String?) =
         mapping.edit().apply { if (accountId == null) remove("account_$currency") else putString("account_$currency", accountId) }.apply()
@@ -135,6 +159,7 @@ class Settings(context: Context) {
         const val MAPPING_PREFS = "account_mapping"
         const val DEFAULT_SMS_SENDER = "TBC SMS"
         private const val KEY_TOKEN = "wallet_token_enc"
+        private const val KEY_WEBHOOK_AUTH = "webhook_auth_enc"
         private const val KEY_ALIAS = "tbc2wallet_token_key"
     }
 }
