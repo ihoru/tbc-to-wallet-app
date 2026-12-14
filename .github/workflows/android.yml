@@ -32,7 +32,24 @@ jobs:
             echo "::warning::SIGNING_KEYSTORE_B64 is not set; this APK won't install over builds signed with the shared key."
           fi
       - name: Build and test
-        run: ./gradlew assembleDebug test
+        # Maven Central sometimes fails a runner's downloads for a few minutes, and Gradle then reports
+        # an existing plugin as "not found". Retry only those resolution failures; real build or test
+        # failures fail at once.
+        run: |
+          for attempt in 1 2 3; do
+            if ./gradlew assembleDebug test 2>&1 | tee "$RUNNER_TEMP/gradle.log"; [ "${PIPESTATUS[0]}" -eq 0 ]; then
+              exit 0
+            fi
+            if ! grep -qE "was not found in any of the following sources|Could not resolve|Could not (GET|HEAD) |Could not download" "$RUNNER_TEMP/gradle.log"; then
+              exit 1
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "::warning::Dependency download failed (attempt $attempt); retrying in $((attempt * 60))s."
+              sleep $((attempt * 60))
+              ./gradlew --stop >/dev/null 2>&1 || true
+            fi
+          done
+          exit 1
       - name: Upload debug APK
         uses: actions/upload-artifact@v7
         with:
