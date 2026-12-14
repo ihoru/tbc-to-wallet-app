@@ -212,9 +212,8 @@ object Ingest {
                 }
                 // The webhook gets the pair once, for the transaction already kept: a code from the SMS
                 // description, or the sender's name (the SMS's, else the push's) once the SMS confirms it.
-                val merged = twin.copy(note = twin.note ?: entity.note, counterParty = entity.counterParty ?: twin.counterParty,
-                    alsoVia = source)
-                Webhook.decide(Settings(context), merged)?.let {
+                val merged = twin.copy(note = twin.note ?: entity.note, alsoVia = source)
+                Webhook.decide(Settings(context), merged, Webhook.senderOf(entity.rawText) ?: Webhook.senderOf(twin.rawText))?.let {
                     if (dao.setWebhookIfMissing(twin.dedupKey, it.code, it.sender) > 0) Webhook.enqueue(context)
                 }
                 // Keep its key, hidden, so a re-post of this copy is ignored too; alsoVia keeps it out of pairing.

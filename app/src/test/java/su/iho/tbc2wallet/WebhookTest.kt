@@ -212,6 +212,12 @@ class WebhookTest {
         assertEquals(listOf(null, null), rows().map { it.webhookStatus })
     }
 
+    @Test fun cashDepositHasNoSender() = runBlocking {
+        Ingest.handle(app, "Cash Deposit: 500.00 USD\nTBC CARD\n12/09/2026", "sms:TBC SMS", now, now, source = TxSource.SMS)
+        assertEquals("Cash Deposit", rows().single().counterParty)
+        assertNull(rows().single().webhookStatus)
+    }
+
     @Test fun fakeDepositGoesByNameMarkedFake() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(200).setBody("""{"status":"fake","message":"ok"}"""))
         Ingest.handle(app, deposit, "fake", now, now, fake = true)

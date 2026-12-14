@@ -324,7 +324,7 @@ private fun TransactionCard(tx: TransactionEntity, vm: MainViewModel, onMakeRule
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                         // The sender's name alone, e.g. to note it down for a customer.
-                        if (tx.kind == "INCOME" && tx.counterParty != null) CopySenderButton(tx.counterParty)
+                        if (tx.kind == "INCOME") Webhook.senderOf(tx.rawText)?.let { CopySenderButton(it) }
                     }
                     val sign = if (tx.kind == "EXPENSE") "−" else "+"
                     Text(

@@ -74,12 +74,21 @@ object Webhook {
      * a code in its description nor (with sends by name on) a sender's name. A send by name needs the SMS:
      * a push alone waits for it, as the SMS is how TBC confirms the transfer.
      */
-    fun decide(settings: Settings, tx: TransactionEntity): Send? {
+    fun decide(settings: Settings, tx: TransactionEntity, sender: String? = senderOf(tx.rawText)): Send? {
         if (tx.kind != "INCOME" || validUrl(settings.webhookUrl) == null) return null
-        val sender = senderName(tx.counterParty)
         codeFor(settings, tx.kind, tx.note)?.let { return Send(it, sender) }
         val bySms = tx.isFake || tx.source == TxSource.SMS || tx.alsoVia == TxSource.SMS
         return if (settings.webhookByName && sender != null && bySms) Send(null, sender) else null
+    }
+
+    /**
+     * The person who sent the money: only a "Deposit Money" transfer names one. Other income has none,
+     * even when the app gives it a label (a "Cash Deposit" is your own cash, not a customer).
+     */
+    fun senderOf(rawText: String): String? {
+        val first = rawText.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: return null
+        if (!first.startsWith("Deposit Money", ignoreCase = true)) return null
+        return senderName(TbcNotificationParser.parse(rawText)?.counterParty)
     }
 
     /** The name as TBC wrote it, edges trimmed and inner runs of spaces made one; case and letters untouched. */
