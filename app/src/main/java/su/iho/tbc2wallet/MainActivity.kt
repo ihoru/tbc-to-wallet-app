@@ -968,8 +968,8 @@ private fun SettingsScreen(vm: MainViewModel) {
                     isError = !Webhook.validHeaderValue(auth),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     supportingText = {
-                        Text(if (hasAuth) "Saved (encrypted on this phone). Sent exactly as typed. Leave empty to keep it."
-                            else "Sent exactly as typed, e.g. “Bearer abc123”. Optional.")
+                        Text(if (hasAuth) "Saved (encrypted on this phone). Leave empty to keep it; “Send test request” shows what is sent."
+                            else "The whole header value, e.g. “Bearer abc123” (any case of “bearer” is sent as “Bearer”). Optional.")
                     },
                 )
                 if (hasAuth) TextButton(onClick = { vm.setWebhook(url, regex, auth = "") }, contentPadding = PaddingValues(0.dp)) {
@@ -997,7 +997,13 @@ private fun SettingsScreen(vm: MainViewModel) {
                         })
                     },
                 )
-                OutlinedButton(onClick = { if (vm.setWebhook(url, regex, auth.ifBlank { null })) auth = "" }) { Text("Save webhook") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { if (vm.setWebhook(url, regex, auth.ifBlank { null })) auth = "" }) { Text("Save webhook") }
+                    OutlinedButton(onClick = { vm.testWebhook(url, auth) }) { Text("Send test request") }
+                }
+                vm.webhookTest.collectAsState().value?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Send transfers without a code by sender name")

@@ -131,7 +131,7 @@ object Webhook {
 
     /** The POST, with your Authorization value when one is saved. */
     fun request(url: String, auth: String?, json: String): Request = Request.Builder().url(url)
-        .apply { if (!auth.isNullOrBlank()) header("Authorization", auth) }
+        .apply { normalizeAuth(auth)?.let { header("Authorization", it) } }
         .post(json.toRequestBody("application/json; charset=utf-8".toMediaType()))
         .build()
 
@@ -157,6 +157,67 @@ object Webhook {
     }
 
     private const val MAX_ERROR = 300
+
+    /**
+     * The Authorization value as sent: trimmed, and a lower- or upper-case "BEARER" scheme written the
+     * usual way, as many servers compare the whole value exactly.
+     */
+    fun normalizeAuth(auth: String?): String? {
+        val v = auth?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val m = Regex("^Bearer\\s+(.+)$", RegexOption.IGNORE_CASE).matchEntire(v) ?: return v
+        return "Bearer " + m.groupValues[1].trim()
+    }
+
+    /** The Authorization value with its secret hidden, to check what is saved: "Bearer abcd…wxyz (43 chars)". */
+    fun maskAuth(auth: String?): String {
+        val v = normalizeAuth(auth) ?: return "none"
+        val scheme = if (v.startsWith("Bearer ")) "Bearer " else ""
+        val secret = v.removePrefix(scheme)
+        val shown = if (secret.length <= 10) "…" else secret.take(4) + "…" + secret.takeLast(4)
+        return "$scheme$shown (${secret.length} chars)"
+    }
+
+    /** How the webhook answered one POST. */
+    data class Answer(val code: Int, val message: String?) {
+        val ok get() = code in 200..299
+        /** "HTTP 404: <message>", or the code alone. */
+        val text get() = "HTTP $code" + (message?.let { ": $it" } ?: "")
+    }
+
+    /**
+     * POSTs [json]. Redirects aren't followed: OkHttp drops the Authorization header on a redirect to
+     * another host (and a 301/302 turns the POST into a GET), so the server would see no key. The answer
+     * names where it redirects to, to put that address in Settings instead.
+     */
+    suspend fun post(url: String, auth: String?, json: String): Answer = withContext(Dispatchers.IO) {
+        client.newCall(request(url, auth, json)).execute().use { r ->
+            val message = if (r.isRedirect) "redirects to ${r.header("Location") ?: "another address"}; put that address in Settings"
+                else errorMessage(runCatching { r.peekBody(MAX_BODY).string() }.getOrNull(), r.header("Content-Type"))
+            Answer(r.code, message)
+        }
+    }
+
+    /** A test send from Settings: marked fake, code TEST and a fresh id, so the server confirms nothing. */
+    fun testPayload(now: Instant = Instant.now()): String = buildJsonObject {
+        put("code", "TEST")
+        put("sender", null as String?)
+        put("amount", "0.00")
+        put("currency", "GEL")
+        put("description", "Test from TBC → Wallet")
+        put("date", now.truncatedTo(ChronoUnit.SECONDS).toString())
+        put("account", null as String?)
+        put("source", "test")
+        put("id", "test-${now.toEpochMilli()}")
+        put("fake", JsonPrimitive(true))
+    }.toString()
+
+    private const val MAX_BODY = 16 * 1024L
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
 
     fun enqueue(context: Context) {
         val request = OneTimeWorkRequestBuilder<WebhookWorker>()
@@ -192,9 +253,10 @@ class WebhookWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 continue
             }
             val (status, error) = try {
-                val (code, said) = post(url, auth, Webhook.payload(tx))
+                val reply = Webhook.post(url, auth, Webhook.payload(tx))
+                val code = reply.code
                 // What the webhook said about it, when it said something readable.
-                val answer = "HTTP $code" + (said?.let { ": $it" } ?: "")
+                val answer = reply.text
                 when {
                     code in 200..299 -> Webhook.SENT to null
                     code == 401 || code == 403 -> Webhook.FAILED to "$answer · check the Authorization value in Settings"
@@ -211,21 +273,7 @@ class WebhookWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         return if (retry) Result.retry() else Result.success()
     }
 
-    /** The status code, and for a non-2xx answer the error message in its body. */
-    private suspend fun post(url: String, auth: String?, json: String): Pair<Int, String?> = withContext(Dispatchers.IO) {
-        client.newCall(Webhook.request(url, auth, json)).execute().use { r ->
-            r.code to if (r.isSuccessful) null else Webhook.errorMessage(
-                runCatching { r.peekBody(MAX_BODY).string() }.getOrNull(), r.header("Content-Type"),
-            )
-        }
-    }
-
     companion object {
         private const val TAG = "Webhook"
-        private const val MAX_BODY = 16 * 1024L
-        private val client = OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .build()
     }
 }

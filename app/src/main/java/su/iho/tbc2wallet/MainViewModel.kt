@@ -144,6 +144,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setHideCodeSms(hide: Boolean) { settings.hideCodeSms = hide; _settingsVersion.value++ }
 
+    private val _webhookTest = MutableStateFlow<String?>(null)
+    /** What the last "Send test request" got back, shown under the button; "Sending…" while it runs. */
+    val webhookTest: StateFlow<String?> = _webhookTest.asStateFlow()
+
+    /**
+     * POSTs a test payload (fake, code TEST) with the address and Authorization value typed in the
+     * fields, or the saved ones where a field is empty, and shows the server's answer and what was sent.
+     */
+    fun testWebhook(typedUrl: String, typedAuth: String) = viewModelScope.launch {
+        val url = Webhook.validUrl(typedUrl.ifBlank { settings.webhookUrl })
+            ?: run { _webhookTest.value = "Enter an https:// address first"; return@launch }
+        val auth = typedAuth.ifBlank { null } ?: settings.webhookAuth
+        if (auth != null && !Webhook.validHeaderValue(auth)) {
+            _webhookTest.value = "The Authorization value can only use plain ASCII characters"; return@launch
+        }
+        _webhookTest.value = "Sending…"
+        _webhookTest.value = try {
+            Webhook.post(url, auth, Webhook.testPayload()).text
+        } catch (e: java.io.IOException) {
+            "Network error: ${e.message ?: e.javaClass.simpleName}"
+        } + "\nSent to $url\nAuthorization: ${Webhook.maskAuth(auth)}"
+    }
+
     fun retryWebhook(tx: TransactionEntity) = viewModelScope.launch {
         dao.setWebhookResult(tx.dedupKey, Webhook.PENDING, null)
         Webhook.enqueue(getApplication())

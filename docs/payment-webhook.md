@@ -23,7 +23,7 @@ Without a code, it's sent **by sender name**: `"code": null`, `"sender": "NINO B
 ## Request
 - `POST <webhook URL>` (set in the app; **must be https**, Android blocks plain http for this app)
 - `Content-Type: application/json; charset=utf-8`
-- `Authorization: <value>`: sent exactly as the owner typed it in the app (e.g. `Bearer <secret>`). It's left out if the owner set none.
+- `Authorization: <value>`: the value the owner typed in the app, trimmed, with a lower- or upper-case `Bearer` scheme written `Bearer` (e.g. `Bearer <secret>`). It's left out if the owner set none. Settings has **Send test request**, which posts a `fake: true` payload with `code: "TEST"` and shows the answer and the Authorization value it sent, with the secret hidden.
 - Timeouts on the app side: 20 s to connect, 30 s to read. Reply quickly and do any slow work asynchronously.
 
 ### Body
@@ -81,7 +81,7 @@ Answer with a JSON body `{"status": "...", "message": "..."}`. `message` is a sh
 
 If the owner turns the webhook off while a send is still queued, it isn't sent. It shows as failed until the owner taps **Send again**.
 
-Redirects are followed by the HTTP client, but a 301/302 turns the POST into a GET, so point the app straight at the final URL.
+**Redirects aren't followed.** A 3xx answer counts as failed, and the app shows where it redirects to (`HTTP 308: redirects to …`). Point the app straight at the final URL. A redirect would lose the Authorization header on a host change, and a 301/302 would turn the POST into a GET.
 
 ## What the receiving server should do
 1. Check the `Authorization` header against the configured secret. Reply `401` if it's wrong.

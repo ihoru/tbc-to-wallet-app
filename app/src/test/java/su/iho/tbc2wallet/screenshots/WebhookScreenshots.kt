@@ -108,4 +108,27 @@ class WebhookScreenshots {
         compose.waitForIdle()
         captureScreenRoboImage("$out/webhook-settings-toggles.png")
     }
+
+    /** "Send test request": the server's answer, where it went and the Authorization value with its secret hidden. */
+    @Test fun testRequest() {
+        val server = okhttp3.mockwebserver.MockWebServer().apply { start() }
+        server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(200).setHeader("Content-Type", "application/json")
+            .setBody("""{"status":"fake","message":"Проверочный перевод: ничего не подтверждено"}"""))
+        Webhook.allowHttpForTests = true
+        try {
+            app.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().remove("wallet_token_enc")
+                .putString("webhook_url", server.url("/api/payment/sms").toString()).putString("webhook_regex", "^([A-Z0-9]{6})$").commit()
+            compose.setContent { MaterialTheme(colorScheme = lightColorScheme()) { App(MainViewModel(app)) } }
+            compose.waitUntilAtLeastOneExists(hasText("Send test request"), 5_000)
+            compose.onNodeWithText("Authorization header").performTextInput("bearer abcdEXAMPLEkeyEXAMPLEkey12wxyz")
+            compose.onNodeWithText("Send test request").performScrollTo().performClick()
+            compose.waitUntilAtLeastOneExists(androidx.compose.ui.test.hasText("HTTP 200", substring = true), 10_000)
+            compose.onNode(androidx.compose.ui.test.hasText("HTTP 200", substring = true)).performScrollTo()
+            compose.waitForIdle()
+            captureScreenRoboImage("$out/webhook-test-request.png")
+        } finally {
+            Webhook.allowHttpForTests = false
+            server.shutdown()
+        }
+    }
 }
