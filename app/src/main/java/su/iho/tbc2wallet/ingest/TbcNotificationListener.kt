@@ -209,11 +209,12 @@ object Ingest {
                 if (entity.note != null && twin.note == null) {
                     dao.setNoteIfMissing(twin.dedupKey, entity.note)
                     if (twin.status == TxStatus.SENT) SyncWorker.enqueue(context)
-                    // A payment code in that description is posted once, for the transaction already kept.
-                    Webhook.codeFor(Settings(context), twin.copy(note = entity.note))?.let {
-                        dao.setWebhookIfMissing(twin.dedupKey, it)
-                        Webhook.enqueue(context)
-                    }
+                }
+                // The webhook gets the pair once, for the transaction already kept: a code from the SMS
+                // description, or the sender's name (the SMS's, else the push's) once the SMS confirms it.
+                val merged = twin.copy(note = twin.note ?: entity.note, alsoVia = source)
+                Webhook.decide(Settings(context), merged, Webhook.senderOf(entity.rawText) ?: Webhook.senderOf(twin.rawText))?.let {
+                    if (dao.setWebhookIfMissing(twin.dedupKey, it.code, it.sender) > 0) Webhook.enqueue(context)
                 }
                 // Keep its key, hidden, so a re-post of this copy is ignored too; alsoVia keeps it out of pairing.
                 dao.insertIfNew(entity.copy(status = TxStatus.DELETED, alsoVia = twin.source))
@@ -224,13 +225,14 @@ object Ingest {
 
         if (entity.kind == TxKind.REVERSAL.name) return reverse(context, entity)
 
-        val code = Webhook.codeFor(Settings(context), entity)
+        val send = Webhook.decide(Settings(context), entity)
         val inserted = dao.insertIfNew(
-            if (code == null) entity else entity.copy(webhookCode = code, webhookStatus = Webhook.PENDING)
+            if (send == null) entity
+            else entity.copy(webhookCode = send.code, webhookSender = send.sender, webhookStatus = Webhook.PENDING)
         ) != -1L
         Log.d("TbcIngest", "status=${entity.status} new=$inserted")
         if (inserted && entity.status == TxStatus.PENDING) SyncWorker.enqueue(context)
-        if (inserted && code != null) Webhook.enqueue(context)
+        if (inserted && send != null) Webhook.enqueue(context)
         if (inserted && entity.status == TxStatus.UNPARSED && !fake) Notifier.unparsed(context)
         return inserted
     }

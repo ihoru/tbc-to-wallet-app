@@ -60,6 +60,11 @@ class Settings(context: Context) {
             if (value.isNullOrBlank()) remove(KEY_WEBHOOK_AUTH) else putString(KEY_WEBHOOK_AUTH, encrypt(value.trim()))
         }.apply()
 
+    /** Also post incoming transfers without a code by the sender's name (TBC-to-TBC "Deposit Money" SMS). */
+    var webhookByName: Boolean
+        get() = prefs.getBoolean("webhook_by_name", true)
+        set(value) = prefs.edit().putBoolean("webhook_by_name", value).apply()
+
     /** Hide the SMS app's notification for a TBC SMS whose payment code goes to the webhook. */
     var hideCodeSms: Boolean
         get() = prefs.getBoolean("hide_code_sms", true)

@@ -136,9 +136,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         settings.webhookRegex = regex
         if (auth != null) settings.webhookAuth = auth
         _settingsVersion.value++
-        _message.value = if (url.isBlank() || regex.isBlank()) "Payment webhook is off" else "Payment webhook saved"
+        _message.value = if (url.isBlank()) "Payment webhook is off" else "Payment webhook saved"
         return true
     }
+
+    fun setWebhookByName(on: Boolean) { settings.webhookByName = on; _settingsVersion.value++ }
 
     fun setHideCodeSms(hide: Boolean) { settings.hideCodeSms = hide; _settingsVersion.value++ }
 
