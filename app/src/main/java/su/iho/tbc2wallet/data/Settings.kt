@@ -60,6 +60,11 @@ class Settings(context: Context) {
             if (value.isNullOrBlank()) remove(KEY_WEBHOOK_AUTH) else putString(KEY_WEBHOOK_AUTH, encrypt(value.trim()))
         }.apply()
 
+    /** Hide the SMS app's notification for a TBC SMS whose payment code goes to the webhook. */
+    var hideCodeSms: Boolean
+        get() = prefs.getBoolean("hide_code_sms", true)
+        set(value) = prefs.edit().putBoolean("hide_code_sms", value).apply()
+
     val hasWebhookAuth get() = prefs.contains(KEY_WEBHOOK_AUTH)
 
     fun accountFor(currency: String): String? = mapping.getString("account_$currency", null)

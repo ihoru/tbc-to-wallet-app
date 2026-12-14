@@ -127,6 +127,15 @@ class WebhookTest {
         assertEquals("Webhook is off in Settings", rows().single().webhookError)
     }
 
+    @Test fun findsTheCodeInRawSmsText() {
+        val settings = Settings(app)
+        assertEquals("SARAMZ", Webhook.codeInText(settings, sms))
+        assertNull(Webhook.codeInText(settings, sms.replace("SARAMZ", "პირადი გადარიცხვა")))
+        assertNull(Webhook.codeInText(settings, "Sms Code: 1234"))
+        settings.webhookRegex = ""
+        assertNull(Webhook.codeInText(settings, sms))
+    }
+
     @Test fun nothingWithoutAMatchOrWhenOff() = runBlocking {
         Ingest.handle(app, sms.replace("SARAMZ", "პირადი გადარიცხვა"), "sms:TBC SMS", now, now, source = TxSource.SMS)
         assertNull(rows().single().webhookCode)

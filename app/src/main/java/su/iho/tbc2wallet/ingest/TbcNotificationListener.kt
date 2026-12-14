@@ -3,6 +3,7 @@ package su.iho.tbc2wallet.ingest
 import android.app.Notification
 import android.content.Context
 import android.os.Bundle
+import androidx.core.app.NotificationCompat
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
@@ -46,6 +47,10 @@ class TbcNotificationListener : NotificationListenerService() {
         val text = extractText(extras) ?: return
 
         val settings = Settings(this)
+        if (sbn.packageName == android.provider.Telephony.Sms.getDefaultSmsPackage(this)) {
+            if (isCodeSms(settings, title, n)) cancelNotification(sbn.key)
+            return
+        }
         val configured = settings.tbcPackage
         val isTbc = if (configured.isNotBlank()) {
             sbn.packageName == configured
@@ -67,6 +72,21 @@ class TbcNotificationListener : NotificationListenerService() {
     override fun onDestroy() {
         scope.cancel()
         super.onDestroy()
+    }
+
+    /**
+     * The SMS app's notification for a TBC SMS whose payment code goes to the webhook (Settings › Payment webhook):
+     * the SMS itself is read by [TbcSmsReceiver], so the notification only adds noise. Messaging-style
+     * notifications carry each message separately; the newest one is what was just posted.
+     */
+    private fun isCodeSms(settings: Settings, title: String, n: Notification): Boolean {
+        if (!settings.hideCodeSms) return false
+        val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n)
+        val names = listOfNotNull(title, style?.conversationTitle?.toString())
+        if (names.none { TbcSmsReceiver.isTbcSender(it, settings.smsSenders) }) return false
+        val newest = style?.messages?.lastOrNull()?.text?.toString()
+        val text = newest ?: extractText(n.extras) ?: return false
+        return Webhook.codeInText(settings, text) != null
     }
 
     private fun extractText(extras: Bundle): String? {

@@ -140,6 +140,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return true
     }
 
+    fun setHideCodeSms(hide: Boolean) { settings.hideCodeSms = hide; _settingsVersion.value++ }
+
     fun retryWebhook(tx: TransactionEntity) = viewModelScope.launch {
         dao.setWebhookResult(tx.dedupKey, Webhook.PENDING, null)
         Webhook.enqueue(getApplication())

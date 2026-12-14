@@ -23,6 +23,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import su.iho.tbc2wallet.data.AppDatabase
 import su.iho.tbc2wallet.data.Settings
 import su.iho.tbc2wallet.data.TransactionEntity
+import su.iho.tbc2wallet.parse.TbcNotificationParser
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -58,9 +59,15 @@ object Webhook {
     }
 
     /** The code to post for [tx], or null when the webhook is off or this isn't incoming money with a matching description. */
-    fun codeFor(settings: Settings, tx: TransactionEntity): String? {
-        if (tx.kind != "INCOME") return null
-        val note = tx.note?.takeIf { it.isNotBlank() } ?: return null
+    fun codeFor(settings: Settings, tx: TransactionEntity): String? = codeFor(settings, tx.kind, tx.note)
+
+    /** The code a bank message's text carries, the same way [codeFor] finds it once the message is saved. */
+    fun codeInText(settings: Settings, text: String): String? =
+        TbcNotificationParser.parse(text)?.let { codeFor(settings, it.kind.name, it.note) }
+
+    private fun codeFor(settings: Settings, kind: String?, note: String?): String? {
+        if (kind != "INCOME") return null
+        val note = note?.takeIf { it.isNotBlank() } ?: return null
         if (validUrl(settings.webhookUrl) == null) return null
         val regex = compile(settings.webhookRegex) ?: return null
         return extract(regex, note)

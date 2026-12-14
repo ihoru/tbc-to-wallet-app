@@ -87,5 +87,8 @@ class WebhookScreenshots {
         compose.onNodeWithText("Save webhook").performScrollTo()
         compose.waitForIdle()
         captureScreenRoboImage("$out/webhook-settings.png")
+        compose.onNodeWithText("TBC app package").performScrollTo()
+        compose.waitForIdle()
+        captureScreenRoboImage("$out/webhook-settings-hide-sms.png")
     }
 }

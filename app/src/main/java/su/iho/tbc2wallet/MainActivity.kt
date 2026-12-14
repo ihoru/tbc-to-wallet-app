@@ -80,6 +80,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.TextButton
@@ -979,6 +980,17 @@ private fun SettingsScreen(vm: MainViewModel) {
                     },
                 )
                 OutlinedButton(onClick = { if (vm.setWebhook(url, regex, auth.ifBlank { null })) auth = "" }) { Text("Save webhook") }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Hide SMS notifications with a code")
+                        Text(
+                            "Removes the SMS app's notification for a TBC SMS whose code goes to the webhook. " +
+                                "The SMS stays in the SMS app; other TBC SMS still notify.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Switch(checked = vm.settings.hideCodeSms, onCheckedChange = vm::setHideCodeSms)
+                }
             }
         }
 
