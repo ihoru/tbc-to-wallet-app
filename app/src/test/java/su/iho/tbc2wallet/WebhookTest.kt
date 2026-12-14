@@ -44,6 +44,7 @@ class WebhookTest {
         server = MockWebServer().apply { start() }
         Settings(app).webhookUrl = server.url("/confirm").toString()
         Settings(app).webhookRegex = "^([A-Z]{6})$"
+        Settings(app).webhookAuth = null
     }
 
     @After fun tearDown() { server.shutdown() }
@@ -69,7 +70,9 @@ class WebhookTest {
         assertEquals("SARAMZ", row.webhookCode)
         assertEquals(ListenableWorker.Result.success(), runWorker())
         assertEquals(1, server.requestCount)
-        val body = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        val request = server.takeRequest()
+        assertNull(request.getHeader("Authorization"))
+        val body = Json.parseToJsonElement(request.body.readUtf8()).jsonObject
         assertEquals("SARAMZ", body["code"]!!.jsonPrimitive.content)
         assertEquals("30.00", body["amount"]!!.jsonPrimitive.content)
         assertEquals("GEL", body["currency"]!!.jsonPrimitive.content)
@@ -99,6 +102,14 @@ class WebhookTest {
         assertEquals(ListenableWorker.Result.success(), runWorker())
         assertEquals(Webhook.FAILED, rows().single().webhookStatus)
         assertEquals("HTTP 404", rows().single().webhookError)
+    }
+
+    @Test fun sendsTheAuthorizationHeader() {
+        // The saved value is Keystore-encrypted, which Robolectric lacks, so the request is checked directly.
+        val r = Webhook.request("https://example.com/hook", "Bearer s3cret", "{}")
+        assertEquals("Bearer s3cret", r.header("Authorization"))
+        assertEquals("POST", r.method)
+        assertNull(Webhook.request("https://example.com/hook", null, "{}").header("Authorization"))
     }
 
     @Test fun nothingWithoutAMatchOrWhenOff() = runBlocking {

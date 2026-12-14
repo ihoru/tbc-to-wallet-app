@@ -938,6 +938,22 @@ private fun SettingsScreen(vm: MainViewModel) {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     isError = url.isNotBlank() && Webhook.validUrl(url) == null,
                 )
+                var auth by remember { mutableStateOf("") }
+                val hasAuth = vm.settings.hasWebhookAuth
+                OutlinedTextField(
+                    auth, { auth = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    label = { Text(if (hasAuth) "Replace Authorization header" else "Authorization header") },
+                    placeholder = { Text("Bearer …") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    supportingText = {
+                        Text(if (hasAuth) "Saved (encrypted on this phone). Sent exactly as typed. Leave empty to keep it."
+                            else "Sent exactly as typed, e.g. “Bearer abc123”. Optional.")
+                    },
+                )
+                if (hasAuth) TextButton(onClick = { vm.setWebhook(url, regex, auth = "") }, contentPadding = PaddingValues(0.dp)) {
+                    Text("Remove Authorization header")
+                }
                 val compiled = Webhook.compile(regex)
                 OutlinedTextField(
                     regex, { regex = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
@@ -960,7 +976,7 @@ private fun SettingsScreen(vm: MainViewModel) {
                         })
                     },
                 )
-                OutlinedButton(onClick = { vm.setWebhook(url, regex) }) { Text("Save webhook") }
+                OutlinedButton(onClick = { if (vm.setWebhook(url, regex, auth.ifBlank { null })) auth = "" }) { Text("Save webhook") }
             }
         }
 

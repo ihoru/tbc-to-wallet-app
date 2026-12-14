@@ -53,6 +53,15 @@ class Settings(context: Context) {
         get() = prefs.getString("webhook_regex", "") ?: ""
         set(value) = prefs.edit().putString("webhook_regex", value.trim()).apply()
 
+    /** Sent as the webhook's Authorization header, exactly as typed (e.g. "Bearer abc"); encrypted like the token. */
+    var webhookAuth: String?
+        get() = prefs.getString(KEY_WEBHOOK_AUTH, null)?.let { runCatching { decrypt(it) }.getOrNull() }
+        set(value) = prefs.edit().apply {
+            if (value.isNullOrBlank()) remove(KEY_WEBHOOK_AUTH) else putString(KEY_WEBHOOK_AUTH, encrypt(value.trim()))
+        }.apply()
+
+    val hasWebhookAuth get() = prefs.contains(KEY_WEBHOOK_AUTH)
+
     fun accountFor(currency: String): String? = mapping.getString("account_$currency", null)
     fun setAccountFor(currency: String, accountId: String?) =
         mapping.edit().apply { if (accountId == null) remove("account_$currency") else putString("account_$currency", accountId) }.apply()
@@ -145,6 +154,7 @@ class Settings(context: Context) {
         const val MAPPING_PREFS = "account_mapping"
         const val DEFAULT_SMS_SENDER = "TBC SMS"
         private const val KEY_TOKEN = "wallet_token_enc"
+        private const val KEY_WEBHOOK_AUTH = "webhook_auth_enc"
         private const val KEY_ALIAS = "tbc2wallet_token_key"
     }
 }

@@ -73,6 +73,12 @@ object Webhook {
         put("fake", JsonPrimitive(tx.isFake))
     }.toString()
 
+    /** The POST, with your Authorization value when one is saved. */
+    fun request(url: String, auth: String?, json: String): Request = Request.Builder().url(url)
+        .apply { if (!auth.isNullOrBlank()) header("Authorization", auth) }
+        .post(json.toRequestBody("application/json; charset=utf-8".toMediaType()))
+        .build()
+
     fun enqueue(context: Context) {
         val request = OneTimeWorkRequestBuilder<WebhookWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
@@ -87,7 +93,9 @@ class WebhookWorker(context: Context, params: WorkerParameters) : CoroutineWorke
 
     override suspend fun doWork(): Result {
         val dao = AppDatabase.get(applicationContext).dao()
-        val url = Webhook.validUrl(Settings(applicationContext).webhookUrl)
+        val settings = Settings(applicationContext)
+        val url = Webhook.validUrl(settings.webhookUrl)
+        val auth = settings.webhookAuth
         var retry = false
         for (tx in dao.webhooksToSend()) {
             if (url == null) {
@@ -95,9 +103,10 @@ class WebhookWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 continue
             }
             val (status, error) = try {
-                val code = post(url, Webhook.payload(tx))
+                val code = post(url, auth, Webhook.payload(tx))
                 when {
                     code in 200..299 -> Webhook.SENT to null
+                    code == 401 || code == 403 -> Webhook.FAILED to "HTTP $code: check the Authorization value in Settings"
                     code == 408 || code == 429 || code >= 500 -> { retry = true; Webhook.PENDING to "HTTP $code, trying again" }
                     else -> Webhook.FAILED to "HTTP $code"
                 }
@@ -111,11 +120,8 @@ class WebhookWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         return if (retry) Result.retry() else Result.success()
     }
 
-    private suspend fun post(url: String, json: String): Int = withContext(Dispatchers.IO) {
-        val request = Request.Builder().url(url)
-            .post(json.toRequestBody("application/json; charset=utf-8".toMediaType()))
-            .build()
-        client.newCall(request).execute().use { it.code }
+    private suspend fun post(url: String, auth: String?, json: String): Int = withContext(Dispatchers.IO) {
+        client.newCall(Webhook.request(url, auth, json)).execute().use { it.code }
     }
 
     companion object {

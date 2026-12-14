@@ -125,11 +125,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun syncNow() = SyncWorker.enqueue(getApplication())
 
     /** Saves the payment webhook; an unusable URL or regex is refused with a message and nothing changes. */
-    fun setWebhook(url: String, regex: String): Boolean {
+    /** [auth] null = keep the saved Authorization value; blank = remove it. */
+    fun setWebhook(url: String, regex: String, auth: String? = null): Boolean {
         if (url.isNotBlank() && Webhook.validUrl(url) == null) { _message.value = "The webhook address must start with https:// or http://"; return false }
         if (regex.isNotBlank() && Webhook.compile(regex) == null) { _message.value = "That regular expression isn't valid"; return false }
         settings.webhookUrl = url
         settings.webhookRegex = regex
+        if (auth != null) settings.webhookAuth = auth
         _settingsVersion.value++
         _message.value = if (url.isBlank() || regex.isBlank()) "Payment webhook is off" else "Payment webhook saved"
         return true

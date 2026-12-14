@@ -79,7 +79,8 @@ class WebhookScreenshots {
 
     @Test fun settings() {
         app.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().remove("wallet_token_enc")
-            .putString("webhook_url", "https://example.com/payments/confirm").putString("webhook_regex", "^([A-Z0-9]{6})$").commit()
+            .putString("webhook_url", "https://example.com/payments/confirm").putString("webhook_regex", "^([A-Z0-9]{6})$")
+            .putString("webhook_auth_enc", "sample").commit()
         compose.setContent { MaterialTheme(colorScheme = lightColorScheme()) { App(MainViewModel(app)) } }
         compose.waitUntilAtLeastOneExists(hasText("Save webhook"), 5_000)
         compose.onNodeWithText("Try a description").performTextInput("SARAMZ")
