@@ -63,9 +63,10 @@ data class TransactionEntity(
     val note: String? = null,       // TBC's own description (SMS "Description:"), sent as the Wallet note
     val alsoVia: String? = null,    // the same transaction came in again by the other source and was dropped as a duplicate
     val sentNote: String? = null,   // the note as last written to Wallet; differs from note = still to patch there
-    val webhookCode: String? = null,    // payment code found in the note by your regex, posted to your webhook
+    val webhookCode: String? = null,    // payment code found in the note by your regex, posted to your webhook; null for a send by sender name
     val webhookStatus: String? = null,  // a Webhook status; null = nothing to post
     val webhookError: String? = null,
+    val webhookSender: String? = null,  // the sender's name as posted (TBC-to-TBC "Deposit Money"), null when unknown
 )
 
 object TxSource {
@@ -216,12 +217,13 @@ abstract class AppDao {
     @Query("UPDATE transactions SET note = :note WHERE dedupKey = :key AND note IS NULL")
     abstract suspend fun setNoteIfMissing(key: String, note: String)
 
-    @Query("SELECT webhookCode, webhookStatus, webhookError FROM transactions WHERE dedupKey = :key AND webhookCode IS NOT NULL")
+    @Query("SELECT webhookCode, webhookStatus, webhookError, webhookSender FROM transactions WHERE dedupKey = :key AND webhookStatus IS NOT NULL")
     abstract suspend fun webhookOf(key: String): WebhookState?
 
-    /** Queues [code] for the webhook unless this transaction already has one (posted or not). */
-    @Query("UPDATE transactions SET webhookCode = :code, webhookStatus = 'PENDING', webhookError = NULL WHERE dedupKey = :key AND webhookCode IS NULL")
-    abstract suspend fun setWebhookIfMissing(key: String, code: String)
+    /** Queues a webhook send unless this transaction already has one (posted or not): one per bank operation. */
+    @Query("""UPDATE transactions SET webhookCode = :code, webhookSender = :sender, webhookStatus = 'PENDING', webhookError = NULL
+        WHERE dedupKey = :key AND webhookStatus IS NULL""")
+    abstract suspend fun setWebhookIfMissing(key: String, code: String?, sender: String?): Int
 
     @Query("SELECT * FROM transactions WHERE webhookStatus = 'PENDING' ORDER BY receivedAt")
     abstract suspend fun webhooksToSend(): List<TransactionEntity>
@@ -245,7 +247,8 @@ abstract class AppDao {
         val hook = webhookOf(tx.dedupKey)
         val kept = tx.copy(alsoVia = alsoViaOf(tx.dedupKey) ?: tx.alsoVia, note = noteOf(tx.dedupKey) ?: tx.note)
             // The webhook worker owns these; a copy read before it posted mustn't put the code back in the queue.
-            .let { if (hook != null) it.copy(webhookCode = hook.webhookCode, webhookStatus = hook.webhookStatus, webhookError = hook.webhookError) else it }
+            .let { if (hook != null) it.copy(webhookCode = hook.webhookCode, webhookStatus = hook.webhookStatus,
+                webhookError = hook.webhookError, webhookSender = hook.webhookSender) else it }
         upsertRaw(if (statusOf(tx.dedupKey) == TxStatus.DELETED) kept.copy(status = TxStatus.DELETED) else kept)
     }
 
@@ -327,7 +330,7 @@ abstract class AppDao {
     @Transaction open suspend fun replaceAccounts(items: List<AccountEntity>) { clearAccounts(); insertAccounts(items) }
 }
 
-data class WebhookState(val webhookCode: String?, val webhookStatus: String?, val webhookError: String?)
+data class WebhookState(val webhookCode: String?, val webhookStatus: String?, val webhookError: String?, val webhookSender: String?)
 
 data class SentAssignment(val dedupKey: String, val walletRecordId: String?, val categoryId: String?)
 
@@ -337,7 +340,7 @@ data class SentAssignment(val dedupKey: String, val walletRecordId: String?, val
         LearnedEntity::class, CategoryEntity::class, AccountEntity::class, LabelEntity::class,
         CategoryUsageEntity::class,
     ],
-    version = 11,
+    version = 12,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -348,7 +351,7 @@ abstract class AppDatabase : RoomDatabase() {
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: RulesBackup(context).let { backup ->
                 Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "tbc2wallet.db")
-                    .addMigrations(*(1..10).map(::catchUp).toTypedArray())
+                    .addMigrations(*(1..11).map(::catchUp).toTypedArray())
                     .addCallback(backup.callback)
                     .build().also { backup.watch(it); instance = it }
             }
@@ -359,7 +362,7 @@ abstract class AppDatabase : RoomDatabase() {
          * transfer rules), so a phone may be on any mix of them. Every old version jumps straight
          * to the current one and adds only what's missing.
          */
-        private fun catchUp(from: Int) = object : Migration(from, 11) {
+        private fun catchUp(from: Int) = object : Migration(from, 12) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.addColumnIfMissing("transactions", "isFake", "INTEGER NOT NULL DEFAULT 0")
                 db.addColumnIfMissing("transactions", "reversesKey", "TEXT")
@@ -370,7 +373,7 @@ abstract class AppDatabase : RoomDatabase() {
                 db.addColumnIfMissing("transactions", "alsoVia", "TEXT")
                 db.addColumnIfMissing("transactions", "note", "TEXT")
                 db.addColumnIfMissing("transactions", "sentNote", "TEXT")
-                for (col in listOf("webhookCode", "webhookStatus", "webhookError")) db.addColumnIfMissing("transactions", col, "TEXT")
+                for (col in listOf("webhookCode", "webhookStatus", "webhookError", "webhookSender")) db.addColumnIfMissing("transactions", col, "TEXT")
                 db.addColumnIfMissing("user_rules", "labelIds", "TEXT NOT NULL DEFAULT ''")
                 db.addColumnIfMissing("user_rules", "labelNames", "TEXT NOT NULL DEFAULT ''")
                 db.addColumnIfMissing("user_rules", "transferAccountId", "TEXT")

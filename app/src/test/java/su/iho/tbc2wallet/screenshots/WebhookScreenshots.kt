@@ -63,17 +63,29 @@ class WebhookScreenshots {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.RECEIVE_SMS)
         val dao = db.dao()
         val now = System.currentTimeMillis()
-        dao.insertIfNew(income("a", "30.00", "SARAMZ", Webhook.SENT, null, now, "06:53:03").copy(alsoVia = TxSource.PUSH))
-        dao.insertIfNew(income("b", "45.00", "KPLTQW", Webhook.PENDING, "Network error (timeout), trying again", now - 1, "06:20:00"))
-        dao.insertIfNew(income("c", "15.00", "MDXRAB", Webhook.FAILED, "HTTP 404", now - 2, "05:41:10"))
-        dao.insertIfNew(income("d", "60.00", null, null, null, now - 3, "05:02:00"))
+        val deposit = "Deposit Money: 30.00 GEL\nTBC CARD\n14/12/2026\nNINO BERIDZE"
+        dao.insertIfNew(TransactionEntity(
+            dedupKey = "n", kind = "INCOME", amount = "30.00", currency = "GEL", counterParty = "NINO BERIDZE", accountLabel = "TBC CARD",
+            cardLast4 = null, recordDateUtc = "2026-12-14T08:31:40Z", rawText = deposit, status = TxStatus.SENT, walletRecordId = "rn",
+            categorySource = "NONE", receivedAt = now + 1, source = TxSource.SMS, alsoVia = TxSource.PUSH,
+            webhookSender = "NINO BERIDZE", webhookStatus = Webhook.SENT,
+        ))
+        dao.insertIfNew(TransactionEntity(
+            dedupKey = "m", kind = "INCOME", amount = "60.00", currency = "GEL", counterParty = "GIORGI KAPANADZE", accountLabel = "TBC CARD",
+            cardLast4 = null, recordDateUtc = "2026-12-14T07:58:00Z", rawText = deposit, status = TxStatus.SENT, walletRecordId = "rm",
+            categorySource = "NONE", receivedAt = now, source = TxSource.SMS, webhookSender = "GIORGI KAPANADZE",
+            webhookStatus = Webhook.FAILED, webhookError = "HTTP 404: Неизвестный отправитель GIORGI KAPANADZE: укажи имя в банке у участника",
+        ))
+        dao.insertIfNew(income("a", "30.00", "SARAMZ", Webhook.SENT, null, now - 1, "06:53:03"))
+        dao.insertIfNew(income("b", "45.00", "KPLTQW", Webhook.PENDING, "HTTP 503 · trying again", now - 2, "06:20:00"))
+        dao.insertIfNew(income("c", "15.00", "MDXRAB", Webhook.FAILED, "HTTP 422: Пришло меньше, чем нужно: 20.00 GEL", now - 3, "05:41:10"))
         Unit
     }
 
     @Test fun activity() {
         app.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putString("wallet_token_enc", "sample").commit()
         compose.setContent { MaterialTheme(colorScheme = lightColorScheme()) { App(MainViewModel(app)) } }
-        compose.waitUntilAtLeastOneExists(hasText("Resend code"), 5_000)
+        compose.waitUntilAtLeastOneExists(hasText("NINO BERIDZE"), 5_000)
         captureScreenRoboImage("$out/webhook-activity.png")
     }
 
@@ -89,6 +101,6 @@ class WebhookScreenshots {
         captureScreenRoboImage("$out/webhook-settings.png")
         compose.onNodeWithText("TBC app package").performScrollTo()
         compose.waitForIdle()
-        captureScreenRoboImage("$out/webhook-settings-hide-sms.png")
+        captureScreenRoboImage("$out/webhook-settings-toggles.png")
     }
 }

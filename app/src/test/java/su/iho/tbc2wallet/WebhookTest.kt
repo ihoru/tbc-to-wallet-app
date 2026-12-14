@@ -46,6 +46,7 @@ class WebhookTest {
         Settings(app).webhookUrl = server.url("/confirm").toString()
         Settings(app).webhookRegex = "^([A-Z]{6})$"
         Settings(app).webhookAuth = null
+        Settings(app).webhookByName = true
     }
 
     @After fun tearDown() { server.shutdown(); Webhook.allowHttpForTests = false }
@@ -104,10 +105,12 @@ class WebhookTest {
         server.enqueue(MockResponse().setResponseCode(503))
         assertEquals(ListenableWorker.Result.retry(), runWorker())
         assertEquals(Webhook.PENDING, rows().single().webhookStatus)
-        server.enqueue(MockResponse().setResponseCode(404))
+        assertEquals("HTTP 503 · trying again", rows().single().webhookError)
+        server.enqueue(MockResponse().setResponseCode(404).setHeader("Content-Type", "application/json")
+            .setBody("""{"error": "No pending payment with code SARAMZ"}"""))
         assertEquals(ListenableWorker.Result.success(), runWorker())
         assertEquals(Webhook.FAILED, rows().single().webhookStatus)
-        assertEquals("HTTP 404", rows().single().webhookError)
+        assertEquals("HTTP 404: No pending payment with code SARAMZ", rows().single().webhookError)
     }
 
     @Test fun sendsTheAuthorizationHeader() {
@@ -134,6 +137,116 @@ class WebhookTest {
         assertNull(Webhook.codeInText(settings, "Sms Code: 1234"))
         settings.webhookRegex = ""
         assertNull(Webhook.codeInText(settings, sms))
+    }
+
+    @Test fun readsTheErrorMessageFromTheAnswer() {
+        assertEquals("Amount mismatch", Webhook.errorMessage("""{"message":"Amount mismatch","code":42}""", "application/json"))
+        assertEquals("Expired", Webhook.errorMessage("""{"error":{"message":"Expired"}}""", "application/json"))
+        assertEquals("Пришло меньше, чем нужно: 60.00 GEL",
+            Webhook.errorMessage("""{"status":"unavailable","message":"Пришло меньше, чем нужно: 60.00 GEL"}""", "application/json"))
+        assertEquals("ambiguous", Webhook.errorMessage("""{"status":"ambiguous"}""", "application/json"))
+        assertNull(Webhook.errorMessage("  Unknown\n code ", "text/plain"))   // not JSON: the status code says it
+        assertNull(Webhook.errorMessage("""{"ok":false}""", "application/json"))
+        assertNull(Webhook.errorMessage("<html><body>502 Bad Gateway</body></html>", "text/html"))
+        assertNull(Webhook.errorMessage("", null))
+        assertEquals(300, Webhook.errorMessage("""{"message":"${"x".repeat(1000)}"}""", null)!!.length)
+    }
+
+    private val deposit = "Deposit Money: 30.00 GEL\nTBC CARD\n14/12/2026\nNINO BERIDZE"
+    private fun body() = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+    private fun str(o: kotlinx.serialization.json.JsonObject, k: String) = o[k]!!.jsonPrimitive.let { if (it is kotlinx.serialization.json.JsonNull) null else it.content }
+
+    @Test fun depositSmsGoesBySenderName() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(200))
+        Ingest.handle(app, deposit, "sms:TBC SMS", now, now, source = TxSource.SMS)
+        val row = rows().single()
+        assertNull(row.webhookCode)
+        assertEquals("NINO BERIDZE", row.webhookSender)
+        runWorker()
+        val body = body()
+        assertNull(str(body, "code"))
+        assertEquals("NINO BERIDZE", str(body, "sender"))
+        assertEquals("", str(body, "description"))
+        assertEquals("TBC CARD", str(body, "account"))
+        // Only a date in the SMS: the moment it reached the phone, not noon or midnight.
+        assertEquals(java.time.Instant.ofEpochMilli(row.receivedAt).truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString(),
+            str(body, "date"))
+        assertEquals(Webhook.SENT, rows().single().webhookStatus)
+    }
+
+    @Test fun codeSendCarriesTheSenderAndAReceivedSmsHasNone() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(200))
+        Ingest.handle(app, sms, "sms:TBC SMS", now, now, source = TxSource.SMS)
+        runWorker()
+        val body = body()
+        assertEquals("SARAMZ", str(body, "code"))
+        assertNull(str(body, "sender"))
+        assertEquals("2026-12-14T06:53:03Z", str(body, "date"))
+    }
+
+    @Test fun pushAloneWaitsForTheSmsThenGoesOnce() = runBlocking {
+        Ingest.handle(app, deposit.replace("NINO BERIDZE", "NINO  BERIDZE"), "push-1", now, now)
+        assertNull(rows().single().webhookStatus)   // no SMS yet: nothing goes
+        Ingest.handle(app, deposit, "sms:TBC SMS", now + 1000, now + 1000, source = TxSource.SMS)
+        val row = rows().single()
+        assertEquals(Webhook.PENDING, row.webhookStatus)
+        assertEquals("NINO BERIDZE", row.webhookSender)
+        assertNull(row.webhookCode)
+    }
+
+    @Test fun pushNameJoinsTheCodeFromTheSms() = runBlocking {
+        Ingest.handle(app, deposit.replace("30.00", "30.00"), "push-1", now, now)
+        Ingest.handle(app, sms, "sms:TBC SMS", now, now, source = TxSource.SMS)
+        val row = rows().single()
+        assertEquals("SARAMZ", row.webhookCode)
+        assertEquals("NINO BERIDZE", row.webhookSender)
+    }
+
+    @Test fun noSendByNameWhenTurnedOffOrWithoutAName() = runBlocking {
+        Settings(app).webhookByName = false
+        Ingest.handle(app, deposit, "sms:TBC SMS", now, now, source = TxSource.SMS)
+        assertNull(rows().single().webhookStatus)
+        Settings(app).webhookByName = true
+        Ingest.handle(app, sms.replace("SARAMZ", "პირადი გადარიცხვა").replace("30.00", "12.00"), "sms:TBC SMS", now, now,
+            source = TxSource.SMS)
+        assertEquals(listOf(null, null), rows().map { it.webhookStatus })
+    }
+
+    @Test fun fakeDepositGoesByNameMarkedFake() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"status":"fake","message":"ok"}"""))
+        Ingest.handle(app, deposit, "fake", now, now, fake = true)
+        runWorker()
+        val body = body()
+        assertEquals("NINO BERIDZE", str(body, "sender"))
+        assertEquals("true", str(body, "fake"))
+    }
+
+    @Test fun refusalShowsTheServersMessageAndSendAgainWorks() = runBlocking {
+        Ingest.handle(app, deposit, "sms:TBC SMS", now, now, source = TxSource.SMS)
+        server.enqueue(MockResponse().setResponseCode(409).setHeader("Content-Type", "application/json")
+            .setBody("""{"status":"ambiguous","message":"Несколько заявок на 30.00 GEL у NINO BERIDZE"}"""))
+        assertEquals(ListenableWorker.Result.success(), runWorker())
+        assertEquals("HTTP 409: Несколько заявок на 30.00 GEL у NINO BERIDZE", rows().single().webhookError)
+        assertEquals(Webhook.FAILED, rows().single().webhookStatus)
+        server.enqueue(MockResponse().setResponseCode(422))
+        AppDatabase.get(app).dao().setWebhookResult(rows().single().dedupKey, Webhook.PENDING, null)   // "Send again"
+        runWorker()
+        assertEquals("HTTP 422", rows().single().webhookError)   // empty body: the code alone
+        server.enqueue(MockResponse().setResponseCode(200))
+        AppDatabase.get(app).dao().setWebhookResult(rows().single().dedupKey, Webhook.PENDING, null)
+        runWorker()
+        assertEquals(Webhook.SENT, rows().single().webhookStatus)
+        assertNull(rows().single().webhookError)
+    }
+
+    @Test fun parsesDepositVariants() {
+        fun sender(text: String) = Webhook.senderName(su.iho.tbc2wallet.parse.TbcNotificationParser.parse(text)!!.counterParty)
+        assertEquals("NINO BERIDZE", sender("Deposit Money: 30.00 GEL\r\nTBC CARD\r\n\r\n14/12/2026\r\n  NINO   BERIDZE  \r\n"))
+        assertEquals("NINO", sender("Deposit Money: 30.00 GEL\nTBC CARD\n14/12/2026\nNINO"))
+        assertEquals("ნინო ბერიძე", sender("Deposit Money: 30.00 GEL\nTBC CARD\n14/12/2026\nნინო ბერიძე"))
+        val p = su.iho.tbc2wallet.parse.TbcNotificationParser.parse("Deposit Money: 30.00 GEL\n\nTBC CARD\n14/12/2026\nNINO BERIDZE")!!
+        assertEquals("TBC CARD", p.accountLabel)
+        assertNull(p.time)
     }
 
     @Test fun nothingWithoutAMatchOrWhenOff() = runBlocking {

@@ -333,7 +333,7 @@ private fun TransactionCard(tx: TransactionEntity, vm: MainViewModel, onMakeRule
                 Text(listOfNotNull(date, tx.accountLabel, sourceLabel(tx)).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
                 tx.note?.let { Text("Note: $it", style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                 Text(categoryLine(tx), style = MaterialTheme.typography.bodySmall)
-                if (tx.webhookCode != null) WebhookLine(tx)
+                if (tx.webhookStatus != null) WebhookLine(tx)
             }
             if (tx.isFake) Text(
                 "Fake · typed in by hand, not from TBC",
@@ -346,7 +346,7 @@ private fun TransactionCard(tx: TransactionEntity, vm: MainViewModel, onMakeRule
                 // Wraps on narrow phones, where Retry, Ignore and Rule… don't all fit beside the chip.
                 FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                     if (tx.status == TxStatus.FAILED) TextButton(onClick = { vm.retry(tx) }) { Text("Retry") }
-                    if (tx.webhookStatus == Webhook.FAILED) TextButton(onClick = { vm.retryWebhook(tx) }) { Text("Resend code") }
+                    if (tx.webhookStatus == Webhook.FAILED) TextButton(onClick = { vm.retryWebhook(tx) }) { Text("Send again") }
                     // After an app update, reads it again with the newer parser.
                     if (tx.status == TxStatus.UNPARSED) TextButton(onClick = { vm.reparse(tx) }) { Text("Retry") }
                     if (tx.status in setOf(TxStatus.FAILED, TxStatus.UNPARSED, TxStatus.NEEDS_ACCOUNT, TxStatus.PENDING, TxStatus.NO_MATCH))
@@ -358,15 +358,16 @@ private fun TransactionCard(tx: TransactionEntity, vm: MainViewModel, onMakeRule
     }
 }
 
-/** The payment code found in the description and how posting it to your webhook went. */
+/** What went to your webhook (the payment code, or the sender's name when there is none) and how it went. */
 @Composable
 private fun WebhookLine(tx: TransactionEntity) {
     val (text, color) = when (tx.webhookStatus) {
         Webhook.SENT -> "sent to webhook" to MaterialTheme.colorScheme.primary
-        Webhook.FAILED -> "webhook refused it: ${tx.webhookError.orEmpty()}" to MaterialTheme.colorScheme.error
+        Webhook.FAILED -> "not accepted: ${tx.webhookError.orEmpty()}" to MaterialTheme.colorScheme.error
         else -> (tx.webhookError ?: "sending to webhook…") to MaterialTheme.colorScheme.onSurfaceVariant
     }
-    Text("Code ${tx.webhookCode} · $text", color = color, style = MaterialTheme.typography.bodySmall)
+    val what = tx.webhookCode?.let { "Code $it" } ?: "By name: ${tx.webhookSender.orEmpty()}"
+    Text("$what · $text", color = color, style = MaterialTheme.typography.bodySmall)
 }
 
 /** Copies the bank notification exactly as it arrived, e.g. to report a parsing problem. */
@@ -928,8 +929,8 @@ private fun SettingsScreen(vm: MainViewModel) {
                 var sample by remember { mutableStateOf("") }
                 Text(
                     "When incoming money has a description in which the regex finds a code, the code is POSTed to this " +
-                        "address as JSON (code, amount, currency, description, date, id). Once per payment, even when it " +
-                        "comes both as a push and as an SMS. Leave either field empty to turn it off.",
+                        "address as JSON (code, sender, amount, currency, description, date, id). Once per payment, even when it " +
+                        "comes both as a push and as an SMS. An empty URL turns it off; an empty regex turns off sends by code.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 OutlinedTextField(
@@ -980,6 +981,17 @@ private fun SettingsScreen(vm: MainViewModel) {
                     },
                 )
                 OutlinedButton(onClick = { if (vm.setWebhook(url, regex, auth.ifBlank { null })) auth = "" }) { Text("Save webhook") }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Send transfers without a code by sender name")
+                        Text(
+                            "A TBC-to-TBC transfer has no description, only the sender's name. It goes with \"code\": null " +
+                                "and \"sender\", once its SMS arrives.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Switch(checked = vm.settings.webhookByName, onCheckedChange = vm::setWebhookByName)
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Hide SMS notifications with a code")

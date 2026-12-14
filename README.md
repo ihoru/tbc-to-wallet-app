@@ -23,8 +23,9 @@ Wallet by BudgetBakers through its REST API.
   and runs every 6 hours as a safety net.
 - `webhook/Webhook` – optional payment webhook (Settings › Payment webhook): when incoming
   money's description matches your regex, the code (first group, else the whole match) is
-  POSTed as JSON `{code, amount, currency, description, date, account, source, id, fake}`,
-  with your Authorization header value (stored encrypted) if set.
+  POSTed as JSON `{code, sender, amount, currency, description, date, account, source, id, fake}`,
+  with your Authorization header value (stored encrypted) if set. Transfers without a code go
+  by sender name ("Deposit Money" SMS). Contract: `docs/payment-webhook.md`.
   Once per payment, even if it comes as push and SMS; 5xx/network errors are retried.
 - The token is encrypted with an Android Keystore key; nothing is backed up to the cloud.
 
