@@ -313,15 +313,19 @@ private fun TransactionCard(tx: TransactionEntity, vm: MainViewModel, onMakeRule
                 ReversalDetails(tx, vm.reversedCharges.collectAsState().value[tx.reversesKey])
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        tx.counterParty ?: when (tx.kind) {
-                            "INCOME" -> "Incoming transfer"
-                            TxKind.CONVERSION.name -> "Conversion"
-                            else -> "Card payment"
-                        },
-                        style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f),
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            tx.counterParty ?: when (tx.kind) {
+                                "INCOME" -> "Incoming transfer"
+                                TxKind.CONVERSION.name -> "Conversion"
+                                else -> "Card payment"
+                            },
+                            style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f, fill = false),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        // The sender's name alone, e.g. to note it down for a customer.
+                        if (tx.kind == "INCOME" && tx.counterParty != null) CopySenderButton(tx.counterParty)
+                    }
                     val sign = if (tx.kind == "EXPENSE") "−" else "+"
                     Text(
                         if (tx.kind == TxKind.CONVERSION.name) "${tx.amount} ${tx.currency} → ${tx.counterAmount} ${tx.counterCurrency}"
@@ -368,6 +372,19 @@ private fun WebhookLine(tx: TransactionEntity) {
     }
     val what = tx.webhookCode?.let { "Code $it" } ?: "By name: ${tx.webhookSender.orEmpty()}"
     Text("$what · $text", color = color, style = MaterialTheme.typography.bodySmall)
+}
+
+/** Copies just the sender's name of an incoming transfer. */
+@Composable
+private fun CopySenderButton(name: String) {
+    val context = LocalContext.current
+    IconButton(onClick = {
+        context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Sender", name))
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU)
+            Toast.makeText(context, "Name copied", Toast.LENGTH_SHORT).show()
+    }, modifier = Modifier.size(32.dp)) {
+        Icon(Icons.Default.ContentCopy, contentDescription = "Copy sender name", modifier = Modifier.size(16.dp))
+    }
 }
 
 /** Copies the bank notification exactly as it arrived, e.g. to report a parsing problem. */

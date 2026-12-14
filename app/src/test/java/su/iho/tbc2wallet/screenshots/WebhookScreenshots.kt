@@ -10,7 +10,9 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
@@ -87,6 +89,9 @@ class WebhookScreenshots {
         compose.setContent { MaterialTheme(colorScheme = lightColorScheme()) { App(MainViewModel(app)) } }
         compose.waitUntilAtLeastOneExists(hasText("NINO BERIDZE"), 5_000)
         captureScreenRoboImage("$out/webhook-activity.png")
+        compose.onAllNodesWithContentDescription("Copy sender name")[0].performClick()
+        val clip = app.getSystemService(android.content.ClipboardManager::class.java).primaryClip!!
+        org.junit.Assert.assertEquals("NINO BERIDZE", clip.getItemAt(0).text.toString())
     }
 
     @Test fun settings() {
