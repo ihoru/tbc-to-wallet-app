@@ -21,13 +21,6 @@ jobs:
         with:
           # Open-source GitHub Actions cache; the default 'enhanced' provider has its own commercial terms.
           cache-provider: basic
-      - name: Cache Robolectric Android jars
-        # Robolectric downloads android-all jars into ~/.m2 at test time, outside Gradle's cache.
-        uses: actions/cache@v6
-        with:
-          path: ~/.m2/repository/org/robolectric
-          key: robolectric-${{ hashFiles('app/build.gradle.kts') }}
-          restore-keys: robolectric-
       - name: Restore signing key
         env:
           SIGNING_KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
@@ -40,8 +33,8 @@ jobs:
           fi
       - name: Build and test
         # Maven Central sometimes fails a runner's downloads for a few minutes: Gradle then reports an
-        # existing plugin as "not found", and Robolectric fails tests in MavenArtifactFetcher while
-        # fetching its android-all jar. Retry only those download failures; real build or test failures
+        # existing plugin as "not found" (or, before Robolectric ran offline, tests failed in
+        # MavenArtifactFetcher). Retry only those download failures; real build or test failures
         # fail at once.
         run: |
           for attempt in 1 2 3; do

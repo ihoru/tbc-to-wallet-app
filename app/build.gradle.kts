@@ -76,6 +76,23 @@ tasks.withType<Test>().configureEach {
     if (!project.hasProperty("screenshots")) exclude("**/screenshots/**")
 }
 
+// Robolectric downloads its Android jar at test time straight from repo1.maven.org, with no retry, and
+// Maven Central rate-limits CI runners (HTTP 429), which failed whole test classes. Resolve the jar
+// through Gradle instead (cached by CI, retried) and run Robolectric offline from that copy.
+// When bumping Robolectric or the tests' SDK, update this version: an offline Robolectric that misses
+// a jar fails with an error naming the one it wants.
+val robolectricAndroidAll: Configuration by configurations.creating
+val robolectricJarsDir = layout.buildDirectory.dir("robolectric-jars")
+val syncRobolectricJars by tasks.registering(Sync::class) {
+    from(robolectricAndroidAll)
+    into(robolectricJarsDir)
+}
+tasks.withType<Test>().configureEach {
+    dependsOn(syncRobolectricJars)
+    systemProperty("robolectric.offline", "true")
+    systemProperty("robolectric.dependency.dir", robolectricJarsDir.get().asFile.absolutePath)
+}
+
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
@@ -102,6 +119,8 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.17")
+    // Android 15 (SDK 35) for Robolectric 4.17; see syncRobolectricJars above.
+    robolectricAndroidAll("org.robolectric:android-all-instrumented:15-robolectric-13954326-i7")
     testImplementation("io.github.takahirom.roborazzi:roborazzi:1.76.0")
     testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.76.0")
     testImplementation("androidx.compose.ui:ui-test-junit4")
