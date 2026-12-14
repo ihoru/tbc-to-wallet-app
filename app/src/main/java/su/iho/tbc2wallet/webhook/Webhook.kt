@@ -1,0 +1,128 @@
+package su.iho.tbc2wallet.webhook
+
+import android.content.Context
+import android.util.Log
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import su.iho.tbc2wallet.data.AppDatabase
+import su.iho.tbc2wallet.data.Settings
+import su.iho.tbc2wallet.data.TransactionEntity
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+/**
+ * Payment codes: when incoming money carries a description in which your regex finds a code
+ * (e.g. "SARAMZ" in "Description: SARAMZ"), that code is POSTed to your webhook, so a customer's
+ * payment can be confirmed automatically. Each transaction posts once: a payment that arrives
+ * both as a push and as an SMS is one transaction, and the code sits on that one row.
+ */
+object Webhook {
+    /** webhookStatus values. */
+    const val PENDING = "PENDING"   // still to post; also while retrying after a network or server error
+    const val SENT = "SENT"         // the webhook answered 2xx
+    const val FAILED = "FAILED"     // the webhook refused it (4xx); retried only when you tap Retry
+
+    /** Null when [pattern] is blank or not a valid regex. */
+    fun compile(pattern: String): Regex? = pattern.trim().takeIf { it.isNotEmpty() }?.let { runCatching { Regex(it) }.getOrNull() }
+
+    /** Null when [url] isn't an http(s) address. */
+    fun validUrl(url: String): String? = url.trim().takeIf { it.toHttpUrlOrNull() != null }
+
+    /** The regex's first group when it has one (and it matched), else the whole match. */
+    fun extract(regex: Regex, description: String): String? {
+        val m = regex.find(description) ?: return null
+        val code = m.groupValues.getOrNull(1)?.takeIf { m.groups[1] != null } ?: m.value
+        return code.trim().ifEmpty { null }
+    }
+
+    /** The code to post for [tx], or null when the webhook is off or this isn't incoming money with a matching description. */
+    fun codeFor(settings: Settings, tx: TransactionEntity): String? {
+        if (tx.kind != "INCOME") return null
+        val note = tx.note?.takeIf { it.isNotBlank() } ?: return null
+        if (validUrl(settings.webhookUrl) == null) return null
+        val regex = compile(settings.webhookRegex) ?: return null
+        return extract(regex, note)
+    }
+
+    /** What the webhook receives. [id] stays the same on a retry, so the receiver can ignore repeats. */
+    fun payload(tx: TransactionEntity): String = buildJsonObject {
+        put("code", tx.webhookCode)
+        put("amount", tx.amount)
+        put("currency", tx.currency)
+        put("description", tx.note)
+        put("date", tx.recordDateUtc)
+        put("account", tx.accountLabel)
+        put("source", tx.source.lowercase())
+        put("id", tx.dedupKey)
+        put("fake", JsonPrimitive(tx.isFake))
+    }.toString()
+
+    fun enqueue(context: Context) {
+        val request = OneTimeWorkRequestBuilder<WebhookWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork("webhook", ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+    }
+}
+
+/** Posts every pending code; a network error or a 5xx/408/429 answer is retried with backoff. */
+class WebhookWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+
+    override suspend fun doWork(): Result {
+        val dao = AppDatabase.get(applicationContext).dao()
+        val url = Webhook.validUrl(Settings(applicationContext).webhookUrl)
+        var retry = false
+        for (tx in dao.webhooksToSend()) {
+            if (url == null) {
+                dao.setWebhookResult(tx.dedupKey, Webhook.FAILED, "No webhook URL in Settings")
+                continue
+            }
+            val (status, error) = try {
+                val code = post(url, Webhook.payload(tx))
+                when {
+                    code in 200..299 -> Webhook.SENT to null
+                    code == 408 || code == 429 || code >= 500 -> { retry = true; Webhook.PENDING to "HTTP $code, trying again" }
+                    else -> Webhook.FAILED to "HTTP $code"
+                }
+            } catch (e: IOException) {
+                retry = true
+                Webhook.PENDING to "Network error (${e.message ?: e.javaClass.simpleName}), trying again"
+            }
+            Log.i(TAG, "${tx.webhookCode}: $status ${error.orEmpty()}")
+            dao.setWebhookResult(tx.dedupKey, status, error)
+        }
+        return if (retry) Result.retry() else Result.success()
+    }
+
+    private suspend fun post(url: String, json: String): Int = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url(url)
+            .post(json.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+        client.newCall(request).execute().use { it.code }
+    }
+
+    companion object {
+        private const val TAG = "Webhook"
+        private val client = OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .build()
+    }
+}

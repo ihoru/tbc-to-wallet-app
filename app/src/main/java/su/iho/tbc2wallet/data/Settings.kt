@@ -43,6 +43,16 @@ class Settings(context: Context) {
             .split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }
         set(value) = prefs.edit().putString("sms_senders", value.map { it.trim() }.filter { it.isNotEmpty() }.joinToString(", ")).apply()
 
+    /** Where payment codes are POSTed; blank = off. Stays on this phone, like the token. */
+    var webhookUrl: String
+        get() = prefs.getString("webhook_url", "") ?: ""
+        set(value) = prefs.edit().putString("webhook_url", value.trim()).apply()
+
+    /** Finds the payment code in an incoming transfer's description: its first group, or the whole match. */
+    var webhookRegex: String
+        get() = prefs.getString("webhook_regex", "") ?: ""
+        set(value) = prefs.edit().putString("webhook_regex", value.trim()).apply()
+
     fun accountFor(currency: String): String? = mapping.getString("account_$currency", null)
     fun setAccountFor(currency: String, accountId: String?) =
         mapping.edit().apply { if (accountId == null) remove("account_$currency") else putString("account_$currency", accountId) }.apply()

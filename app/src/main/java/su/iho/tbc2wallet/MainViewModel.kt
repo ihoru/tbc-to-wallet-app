@@ -22,6 +22,7 @@ import su.iho.tbc2wallet.parse.TxKind
 import su.iho.tbc2wallet.sync.Catalog
 import su.iho.tbc2wallet.sync.RuleBackfill
 import su.iho.tbc2wallet.sync.SyncWorker
+import su.iho.tbc2wallet.webhook.Webhook
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -122,6 +123,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setSmsSenders(text: String) { settings.smsSenders = text.split(',', '\n'); _settingsVersion.value++ }
 
     fun syncNow() = SyncWorker.enqueue(getApplication())
+
+    /** Saves the payment webhook; an unusable URL or regex is refused with a message and nothing changes. */
+    fun setWebhook(url: String, regex: String): Boolean {
+        if (url.isNotBlank() && Webhook.validUrl(url) == null) { _message.value = "The webhook address must start with https:// or http://"; return false }
+        if (regex.isNotBlank() && Webhook.compile(regex) == null) { _message.value = "That regular expression isn't valid"; return false }
+        settings.webhookUrl = url
+        settings.webhookRegex = regex
+        _settingsVersion.value++
+        _message.value = if (url.isBlank() || regex.isBlank()) "Payment webhook is off" else "Payment webhook saved"
+        return true
+    }
+
+    fun retryWebhook(tx: TransactionEntity) = viewModelScope.launch {
+        dao.setWebhookResult(tx.dedupKey, Webhook.PENDING, null)
+        Webhook.enqueue(getApplication())
+    }
 
     fun retry(tx: TransactionEntity) = viewModelScope.launch {
         dao.setStatus(tx.dedupKey, if (tx.kind == TxKind.REVERSAL.name) TxStatus.REVERSING else TxStatus.PENDING)

@@ -15,6 +15,7 @@ import su.iho.tbc2wallet.parse.ParsedTransaction
 import su.iho.tbc2wallet.parse.TbcNotificationParser
 import su.iho.tbc2wallet.parse.TxKind
 import su.iho.tbc2wallet.sync.SyncWorker
+import su.iho.tbc2wallet.webhook.Webhook
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -188,6 +189,11 @@ object Ingest {
                 if (entity.note != null && twin.note == null) {
                     dao.setNoteIfMissing(twin.dedupKey, entity.note)
                     if (twin.status == TxStatus.SENT) SyncWorker.enqueue(context)
+                    // A payment code in that description is posted once, for the transaction already kept.
+                    Webhook.codeFor(Settings(context), twin.copy(note = entity.note))?.let {
+                        dao.setWebhookIfMissing(twin.dedupKey, it)
+                        Webhook.enqueue(context)
+                    }
                 }
                 // Keep its key, hidden, so a re-post of this copy is ignored too; alsoVia keeps it out of pairing.
                 dao.insertIfNew(entity.copy(status = TxStatus.DELETED, alsoVia = twin.source))
@@ -198,9 +204,13 @@ object Ingest {
 
         if (entity.kind == TxKind.REVERSAL.name) return reverse(context, entity)
 
-        val inserted = dao.insertIfNew(entity) != -1L
+        val code = Webhook.codeFor(Settings(context), entity)
+        val inserted = dao.insertIfNew(
+            if (code == null) entity else entity.copy(webhookCode = code, webhookStatus = Webhook.PENDING)
+        ) != -1L
         Log.d("TbcIngest", "status=${entity.status} new=$inserted")
         if (inserted && entity.status == TxStatus.PENDING) SyncWorker.enqueue(context)
+        if (inserted && code != null) Webhook.enqueue(context)
         if (inserted && entity.status == TxStatus.UNPARSED && !fake) Notifier.unparsed(context)
         return inserted
     }
