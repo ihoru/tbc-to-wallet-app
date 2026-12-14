@@ -937,6 +937,7 @@ private fun SettingsScreen(vm: MainViewModel) {
                     placeholder = { Text("https://example.com/payments/confirm") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     isError = url.isNotBlank() && Webhook.validUrl(url) == null,
+                    supportingText = { if (url.isNotBlank() && Webhook.validUrl(url) == null) Text("Must be an https:// address") },
                 )
                 var auth by remember { mutableStateOf("") }
                 val hasAuth = vm.settings.hasWebhookAuth
@@ -945,6 +946,7 @@ private fun SettingsScreen(vm: MainViewModel) {
                     label = { Text(if (hasAuth) "Replace Authorization header" else "Authorization header") },
                     placeholder = { Text("Bearer …") },
                     visualTransformation = PasswordVisualTransformation(),
+                    isError = !Webhook.validHeaderValue(auth),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     supportingText = {
                         Text(if (hasAuth) "Saved (encrypted on this phone). Sent exactly as typed. Leave empty to keep it."

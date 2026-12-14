@@ -12,7 +12,7 @@ Description: SARAMZ
 → code `SARAMZ`. The regex's first capture group is used if it has one, otherwise the whole match.
 
 ## Request
-- `POST <webhook URL>` (the URL is set in the app; https recommended)
+- `POST <webhook URL>` (set in the app; **must be https**, Android blocks plain http for this app)
 - `Content-Type: application/json; charset=utf-8`
 - `Authorization: <value>`: sent exactly as the owner typed it in the app (e.g. `Bearer <secret>`). It's left out if the owner set none.
 - Timeouts on the app side: 20 s to connect, 30 s to read. Reply quickly and do any slow work asynchronously.
@@ -59,6 +59,8 @@ Only incoming money is sent, never purchases or outgoing transfers. A payment wh
 | `408`, `429`, `5xx`, timeout, network error | Retries automatically with exponential backoff (starting at 30 s, growing to a few hours apart) until it gets 2xx or 4xx. It waits for network. |
 | `401`, `403` | Gives up and shows "check the Authorization value". The owner can tap **Resend code** after fixing it. |
 | any other `4xx` | Gives up and shows the error. The owner can tap **Resend code**. |
+
+If the owner turns the webhook off while a code is still queued (e.g. waiting for network), that code isn't sent; it shows as failed until the owner taps **Resend code**.
 
 Redirects are followed by the HTTP client, but a 301/302 turns the POST into a GET, so point the app straight at the final URL.
 

@@ -127,7 +127,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Saves the payment webhook; an unusable URL or regex is refused with a message and nothing changes. */
     /** [auth] null = keep the saved Authorization value; blank = remove it. */
     fun setWebhook(url: String, regex: String, auth: String? = null): Boolean {
-        if (url.isNotBlank() && Webhook.validUrl(url) == null) { _message.value = "The webhook address must start with https:// or http://"; return false }
+        if (url.isNotBlank() && Webhook.validUrl(url) == null) { _message.value = "The webhook address must start with https://"; return false }
+        if (auth != null && !Webhook.validHeaderValue(auth)) {
+            _message.value = "The Authorization value can only use plain ASCII characters"; return false
+        }
         if (regex.isNotBlank() && Webhook.compile(regex) == null) { _message.value = "That regular expression isn't valid"; return false }
         settings.webhookUrl = url
         settings.webhookRegex = regex

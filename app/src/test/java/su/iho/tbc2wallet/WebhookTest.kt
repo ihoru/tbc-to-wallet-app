@@ -42,12 +42,13 @@ class WebhookTest {
         WorkManagerTestInitHelper.initializeTestWorkManager(app)
         java.util.concurrent.Executors.newSingleThreadExecutor().submit { AppDatabase.get(app).clearAllTables() }.get()
         server = MockWebServer().apply { start() }
+        Webhook.allowHttpForTests = true   // MockWebServer speaks plain http
         Settings(app).webhookUrl = server.url("/confirm").toString()
         Settings(app).webhookRegex = "^([A-Z]{6})$"
         Settings(app).webhookAuth = null
     }
 
-    @After fun tearDown() { server.shutdown() }
+    @After fun tearDown() { server.shutdown(); Webhook.allowHttpForTests = false }
 
     private fun rows() = runBlocking { AppDatabase.get(app).dao().observeTransactions().first() }
     private fun runWorker() = runBlocking { TestListenableWorkerBuilder<WebhookWorker>(app).build().doWork() }
@@ -59,6 +60,11 @@ class WebhookTest {
         assertNull(Webhook.extract(Regex("^([A-Z]{6})$"), "პირადი გადარიცხვა"))
         assertNull(Webhook.compile("(unclosed"))
         assertNull(Webhook.validUrl("example.com/hook"))
+        Webhook.allowHttpForTests = false
+        assertNull(Webhook.validUrl("http://example.com/hook"))
+        assertEquals("https://example.com/hook", Webhook.validUrl(" https://example.com/hook "))
+        assertEquals(false, Webhook.validHeaderValue("Bearer abc…"))
+        assertEquals(true, Webhook.validHeaderValue("Bearer abc-123_x"))
     }
 
     @Test fun smsCodeIsPostedOnce() = runBlocking {
@@ -110,6 +116,15 @@ class WebhookTest {
         assertEquals("Bearer s3cret", r.header("Authorization"))
         assertEquals("POST", r.method)
         assertNull(Webhook.request("https://example.com/hook", null, "{}").header("Authorization"))
+    }
+
+    @Test fun queuedCodeIsHeldWhenTheWebhookIsTurnedOff() = runBlocking {
+        Ingest.handle(app, sms, "sms:TBC SMS", now, now, source = TxSource.SMS)
+        Settings(app).webhookRegex = ""
+        assertEquals(ListenableWorker.Result.success(), runWorker())
+        assertEquals(0, server.requestCount)
+        assertEquals(Webhook.FAILED, rows().single().webhookStatus)
+        assertEquals("Webhook is off in Settings", rows().single().webhookError)
     }
 
     @Test fun nothingWithoutAMatchOrWhenOff() = runBlocking {

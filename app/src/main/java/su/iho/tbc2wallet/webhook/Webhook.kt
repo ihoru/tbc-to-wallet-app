@@ -41,8 +41,14 @@ object Webhook {
     /** Null when [pattern] is blank or not a valid regex. */
     fun compile(pattern: String): Regex? = pattern.trim().takeIf { it.isNotEmpty() }?.let { runCatching { Regex(it) }.getOrNull() }
 
-    /** Null when [url] isn't an http(s) address. */
-    fun validUrl(url: String): String? = url.trim().takeIf { it.toHttpUrlOrNull() != null }
+    /** Null unless [url] is an https address: Android blocks plain http for this app. */
+    fun validUrl(url: String): String? = url.trim().takeIf { it.toHttpUrlOrNull()?.let { u -> u.isHttps || allowHttpForTests } == true }
+
+    /** Tests talk to a plain-http MockWebServer. */
+    internal var allowHttpForTests = false
+
+    /** Whether [value] can go in an HTTP header: printable ASCII only (no pasted “smart” quotes or ellipses). */
+    fun validHeaderValue(value: String): Boolean = value.all { it == '\t' || it in ' '..'~' }
 
     /** The regex's first group when it has one (and it matched), else the whole match. */
     fun extract(regex: Regex, description: String): String? {
@@ -96,10 +102,16 @@ class WebhookWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val settings = Settings(applicationContext)
         val url = Webhook.validUrl(settings.webhookUrl)
         val auth = settings.webhookAuth
+        // Turned off (or broken) since the code was queued: hold it as failed, so Resend can send it later.
+        val off = when {
+            url == null || Webhook.compile(settings.webhookRegex) == null -> "Webhook is off in Settings"
+            auth != null && !Webhook.validHeaderValue(auth) -> "The Authorization value has characters a header can't carry"
+            else -> null
+        }
         var retry = false
         for (tx in dao.webhooksToSend()) {
-            if (url == null) {
-                dao.setWebhookResult(tx.dedupKey, Webhook.FAILED, "No webhook URL in Settings")
+            if (off != null || url == null) {
+                dao.setWebhookResult(tx.dedupKey, Webhook.FAILED, off)
                 continue
             }
             val (status, error) = try {
