@@ -255,6 +255,35 @@ class WebhookTest {
         assertNull(p.time)
     }
 
+    @Test fun authSchemeIsWrittenTheUsualWay() {
+        assertEquals("Bearer abc-123", Webhook.normalizeAuth("  bearer   abc-123 "))
+        assertEquals("Bearer abc-123", Webhook.normalizeAuth("Bearer abc-123"))
+        assertEquals("abc-123", Webhook.normalizeAuth("abc-123"))
+        assertNull(Webhook.normalizeAuth("  "))
+        assertEquals("Bearer abcd…wxyz (26 chars)", Webhook.maskAuth("bearer abcdefghijklmnopqrstuvwxyz"))
+        assertEquals("none", Webhook.maskAuth(null))
+    }
+
+    /** What the server sees from the app, header by header. */
+    @Test fun exactRequestTheServerSees() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"status":"fake","message":"ok"}"""))
+        val answer = Webhook.post(server.url("/api/payment/sms").toString(), "bearer key-123", Webhook.testPayload())
+        assertEquals(200, answer.code)
+        val r = server.takeRequest()
+        println("REQUEST ${r.requestLine}\n${r.headers}\n${r.body.readUtf8()}")
+        assertEquals("Bearer key-123", r.getHeader("Authorization"))
+        assertEquals("POST", r.method)
+    }
+
+    @Test fun redirectIsReportedNotFollowed() = runBlocking {
+        Ingest.handle(app, sms, "sms:TBC SMS", now, now, source = TxSource.SMS)
+        server.enqueue(MockResponse().setResponseCode(308).setHeader("Location", "https://www.example.com/hook"))
+        assertEquals(ListenableWorker.Result.success(), runWorker())
+        assertEquals(1, server.requestCount)
+        assertEquals(Webhook.FAILED, rows().single().webhookStatus)
+        assertEquals("HTTP 308: redirects to https://www.example.com/hook; put that address in Settings", rows().single().webhookError)
+    }
+
     @Test fun nothingWithoutAMatchOrWhenOff() = runBlocking {
         Ingest.handle(app, sms.replace("SARAMZ", "პირადი გადარიცხვა"), "sms:TBC SMS", now, now, source = TxSource.SMS)
         assertNull(rows().single().webhookCode)
